@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Notificación de Turno</title>
+  <style>
+    @keyframes fadeIn {
+      0% { opacity: 0; transform: translateY(40px); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes blink {
+      0% { color: #888; }
+      50% { color: #e53935; }
+      100% { color: #888; }
+    }
+    @keyframes waiting {
+      0% { opacity: 0.2; }
+      50% { opacity: 1; }
+      100% { opacity: 0.2; }
+    }
+    .waiting-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #0078d7;
+      margin-right: 8px;
+      animation: waiting 1.2s infinite;
+      vertical-align: middle;
+    }
+    body {
+      margin: 0;
+      padding: 0;
+      background: #efefee;
+      font-family: 'Segoe UI', Arial, sans-serif;
+  width: 480px;
+  height: 220px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+      border-radius: 12px;
+      position: relative;
+      overflow: hidden;
+      animation: fadeIn 0.7s cubic-bezier(.4,0,.2,1);
+    }
+    .noti-container {
+      display: flex;
+      flex-direction: row;
+      align-items: flex-start;
+      padding: 18px 18px 12px 18px;
+    }
+    .logo {
+      width: 48px;
+      height: 48px;
+      object-fit: contain;
+      margin-right: 12px;
+      margin-top: 2px;
+    }
+    .noti-content {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .header {
+      font-size: 13px;
+      color: #888;
+      font-weight: 600;
+      margin-bottom: 2px;
+      letter-spacing: 1px;
+    }
+    .info {
+      font-size: 16px;
+      color: #222;
+      margin-bottom: 10px;
+      text-align: left;
+    }
+    .btn {
+      padding: 7px 22px;
+      font-size: 15px;
+      background: #fbfbfa;
+      color: #222;
+      border: 1px solid #ddd;
+      border-radius: 5px;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.07);
+      transition: background 0.2s;
+    }
+    .btn:hover {
+      background: #f3f3f2;
+    }
+  </style>
+</head>
+<body>
+  <div class="noti-container" style="flex-direction: column; align-items: flex-start; padding-bottom: 0;">
+    <div style="display: flex; flex-direction: row; align-items: center; width: 100%; margin-bottom: 8px;">
+      <img src="assets/logo.png" class="logo" id="logo" style="width:32px; height:32px; margin-right:8px; margin-top:0;">
+      <div class="header" style="font-size:18px; color:#0078d7; font-weight:700; margin-bottom:0; margin-right:8px;">TuTurno</div>
+      <div id="timer" style="font-size:13px; color:#888; font-weight:600; margin-left:auto; animation: blink 1s infinite;"></div>
+    </div>
+    <div class="info" id="info" style="margin-top: 6px; width: 100%; text-align: left;">Esperando turno...</div>
+    <div class="btn-container" style="width: 100%; margin-top: 8px; padding-bottom: 8px;">
+      <button class="btn" id="accion" style="background: #fbfbfa; color: #222; width: 100%; max-width: none; display: block; margin: 0 auto;">Aceptar</button>
+    </div>
+  </div>
+  <audio id="notify-audio" src="assets/notify.mp3"></audio>
+  <script>
+    const { ipcRenderer, remote } = require('electron');
+    let turnoActual = null;
+    let timerInterval = null;
+    let timerSeconds = 60;
+    let estadoTurno = 'esperando';
+
+    function startTimer() {
+      clearInterval(timerInterval);
+      timerSeconds = 60;
+      const timerEl = document.getElementById('timer');
+      timerEl.textContent = formatTime(timerSeconds);
+      timerEl.style.animation = 'blink 1s infinite';
+      timerInterval = setInterval(() => {
+        timerSeconds--;
+        timerEl.textContent = formatTime(timerSeconds);
+        if (timerSeconds <= 0) {
+          playNotifySound();
+          timerSeconds = 60;
+        }
+      }, 1000);
+    }
+
+    function formatTime(sec) {
+      return `00:${sec.toString().padStart(2, '0')}`;
+    }
+
+    function playNotifySound() {
+      const audio = document.getElementById('notify-audio');
+      audio.currentTime = 0;
+      audio.play();
+    }
+
+    function setEstadoEsperando() {
+      estadoTurno = 'esperando';
+      document.getElementById('info').innerHTML = `
+        <div style="font-size:17px; font-weight:600; color:#555; margin-bottom:6px; display:flex; align-items:center;">
+          <span style="margin-right:8px;">
+            <span class="waiting-dot"></span>
+            Sala de espera vacía
+          </span>
+        </div>
+        <div style="font-size:15px; color:#888; word-break:break-word; white-space:normal; max-width:400px;">Actualmente no tiene pacientes asignados. El sistema le notificará cuando haya un nuevo turno.</div>
+      `;
+      document.getElementById('timer').textContent = '';
+      document.getElementById('timer').style.animation = '';
+      document.getElementById('accion').style.display = 'none';
+      turnoActual = null;
+      clearInterval(timerInterval);
+    }
+
+    function setEstadoTurno(turno) {
+      estadoTurno = 'turno';
+      document.getElementById('info').innerHTML = `
+        <div style="font-size:17px; font-weight:600; color:#0078d7; margin-bottom:6px; display:flex; align-items:center; animation: fadeIn 0.7s;">
+          <span style="margin-right:8px;">
+            <span class="waiting-dot" style="background:#0078d7;"></span>
+            Nuevo turno asignado
+          </span>
+        </div>
+        <div style="font-size:16px; color:#222; word-break:break-word; white-space:normal; max-width:400px; animation: fadeIn 1.2s;">
+          Paciente: <b>${turno.paciente_nombre}</b><br>Documento: <b>${turno.paciente_documento}</b>
+        </div>
+      `;
+      playNotifySound();
+      startTimer();
+      const btn = document.getElementById('accion');
+      btn.textContent = 'Atender';
+      btn.style.display = 'inline-block';
+    }
+
+    function setEstadoAtendiendo() {
+      estadoTurno = 'atendiendo';
+      const turnoNum = turnoActual ? turnoActual.id_turno : '';
+      document.getElementById('info').innerHTML = `
+        <div style="font-size:17px; font-weight:600; color:#0078d7; margin-bottom:6px; display:flex; align-items:center; animation: fadeIn 0.7s;">
+          <span style="margin-right:8px;">
+            <span class="waiting-dot" style="background:#e53935;"></span>
+            Atendiendo paciente
+          </span>
+        </div>
+        <div style="font-size:14px; color:#888; word-break:break-word; white-space:normal; max-width:400px; animation: fadeIn 1.2s;">
+          Turno (<b>${turnoNum}</b>) en progreso. Recuerde finalizar la consulta cuando termine.
+        </div>
+      `;
+      document.getElementById('timer').textContent = '';
+      document.getElementById('timer').style.animation = '';
+      clearInterval(timerInterval);
+      const btn = document.getElementById('accion');
+      btn.textContent = 'Finalizado';
+      btn.style.display = 'inline-block';
+    }
+
+    ipcRenderer.on('nuevo-turno', (event, turno) => {
+      turnoActual = turno;
+      if (turno.estado === 'esperando' && !turno.paciente_nombre && !turno.paciente_documento) {
+        setEstadoEsperando();
+      } else {
+        setEstadoTurno(turno);
+      }
+      window.focus();
+    });
+
+    document.getElementById('accion').onclick = async function() {
+      if (!turnoActual) return;
+      const btn = document.getElementById('accion');
+      if (estadoTurno === 'turno') {
+        // Cambiar a en_atencion
+        btn.disabled = true;
+        try {
+          const response = await fetch(`http://localhost:3000/api/turnos/${turnoActual.id_turno}/estado`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              estado: 'en_atencion'
+            })
+          });
+          const body = await response.text();
+          if (!response.ok) {
+            alert('Error al cambiar el estado a en_atencion:\n' + body);
+          } else {
+            setEstadoAtendiendo();
+          }
+        } catch (e) {
+          alert('Error al cambiar el estado a en_atencion:\n' + e);
+        }
+        btn.disabled = false;
+      } else if (estadoTurno === 'atendiendo') {
+        // Cambiar a atendido
+        btn.disabled = true;
+        try {
+          const response = await fetch(`http://localhost:3000/api/turnos/${turnoActual.id_turno}/estado`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              estado: 'atendido'
+            })
+          });
+          const body = await response.text();
+          if (!response.ok) {
+            alert('Error al cambiar el estado a atendido:\n' + body);
+          } else {
+            setEstadoEsperando();
+          }
+        } catch (e) {
+          alert('Error al cambiar el estado a atendido:\n' + e);
+        }
+        btn.disabled = false;
+      }
+    };
+  </script>
+</body>
+</html>

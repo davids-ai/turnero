@@ -1,0 +1,19 @@
+# Node
+node_modules/
+.env
+.DS_Store
+npm-debug.log
+dist/
+build/
+coverage/
+# IDEs
+.vscode/
+.idea/
+# OS
+Thumbs.db
+# Logs
+*.log
+# Misc
+*.tgz
+package-lock.json
+yarn.lock
